@@ -1143,3 +1143,22 @@ def test_indicator_context_resets_on_exception() -> None:
         raise RuntimeError("network error")
 
     assert Indicator.CONTEXT is None
+
+
+def test_disjoint_markers_cover_all_environments(
+    provider: Provider, root: ProjectPackage
+) -> None:
+    requirements = [
+        'lib==1 ; sys_platform == "win32"',
+        'lib==2 ; platform_machine == "arm64" and sys_platform != "win32"',
+        'lib==3 ; sys_platform != "win32" and platform_machine != "arm64"',
+    ]
+    dependencies = [Dependency.create_from_pep_508(req) for req in requirements]
+
+    resolved = provider._resolve_overlapping_markers(
+        root, dependencies, active_extras=None, cover_leftover_marker_space=True
+    )
+
+    assert [dep.constraint for dep in resolved] == [
+        dep.constraint for dep in dependencies
+    ]

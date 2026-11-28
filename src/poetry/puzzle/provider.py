@@ -21,6 +21,8 @@ from poetry.core.packages.dependency import Dependency
 from poetry.core.packages.package import Package
 from poetry.core.packages.utils.utils import get_python_constraint_from_marker
 from poetry.core.version.markers import AnyMarker
+from poetry.core.version.markers import MarkerUnion
+from poetry.core.version.markers import dnf
 from poetry.core.version.markers import parse_marker
 from poetry.core.version.markers import union as marker_union
 
@@ -1020,6 +1022,38 @@ class Provider:
             and (not self._env or marker.validate(self._env.marker_env))
         )
 
+    @staticmethod
+    def _marker_intersections(
+        dependencies: list[Dependency],
+    ) -> Iterator[tuple[list[Dependency], BaseMarker]]:
+        """Yield each marker and the requirements that apply together there."""
+        if all(
+            left.marker.intersect(right.marker).is_empty()
+            for left, right in itertools.combinations(dependencies, 2)
+        ):
+            for dep in dependencies:
+                yield [dep], dep.marker
+
+            # Normalizing the complement removes impossible combinations when
+            # the requirements together cover every environment.
+            covered = MarkerUnion.of(*(dep.marker for dep in dependencies))
+            yield [], dnf(covered.invert())
+            return
+
+        for uses in itertools.product([True, False], repeat=len(dependencies)):
+            # Intersect positive markers first. They are more likely to be disjoint.
+            markers = (
+                dep.marker if use else dep.marker.invert()
+                for use, dep in sorted(
+                    zip(uses, dependencies), key=lambda ud: ud[0], reverse=True
+                )
+            )
+            intersection: BaseMarker = AnyMarker()
+            for marker in markers:
+                intersection = intersection.intersect(marker)
+
+            yield list(itertools.compress(dependencies, uses)), intersection
+
     def _resolve_overlapping_markers(
         self,
         package: Package,
@@ -1032,40 +1066,23 @@ class Provider:
         Convert duplicate dependencies with potentially overlapping markers
         into duplicate dependencies with mutually exclusive markers.
 
-        Therefore, the intersections of all combinations of markers and inverted markers
-        have to be calculated. If such an intersection is relevant (not empty, etc.),
-        the intersection of all constraints, whose markers were not inverted is built
-        and a new dependency with the calculated version constraint and marker is added.
-        (The marker of such a dependency does not overlap with the marker
-        of any other new dependency.)
+        Each resulting dependency combines the constraints that apply in one
+        marker region. Irrelevant regions can be discarded before solving.
         """
         # In order to reduce the number of intersections,
         # we merge duplicate dependencies by constraint.
         dependencies = self._merge_dependencies_by_constraint(dependencies)
 
         new_dependencies = []
-        for uses in itertools.product([True, False], repeat=len(dependencies)):
-            # intersection of markers
-            # For performance optimization, we don't just intersect all markers at once,
-            # but intersect them one after the other to get empty markers early.
-            # Further, we intersect the inverted markers at last because
-            # they are more likely to overlap than the non-inverted ones.
-            markers = (
-                dep.marker if use else dep.marker.invert()
-                for use, dep in sorted(
-                    zip(uses, dependencies), key=lambda ud: ud[0], reverse=True
-                )
-            )
-            used_marker_intersection: BaseMarker = AnyMarker()
-            for m in markers:
-                used_marker_intersection = used_marker_intersection.intersect(m)
+        for used_dependencies, used_marker_intersection in self._marker_intersections(
+            dependencies
+        ):
             if not self._is_relevant_marker(used_marker_intersection, active_extras):
                 continue
 
             # intersection of constraints
             constraint: VersionConstraint = VersionRange()
             specific_source_dependency = None
-            used_dependencies = list(itertools.compress(dependencies, uses))
             for dep in used_dependencies:
                 if dep.is_direct_origin() or dep.source_name:
                     # if direct origin or specific source:
@@ -1083,7 +1100,7 @@ class Provider:
                 # conflict in overlapping area
                 raise IncompatibleConstraintsError(package, *used_dependencies)
 
-            if not any(uses):
+            if not used_dependencies:
                 if not cover_leftover_marker_space:
                     # Caller is responsible for the leftover marker space.
                     continue
