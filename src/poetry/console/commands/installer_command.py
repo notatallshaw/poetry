@@ -14,6 +14,8 @@ if TYPE_CHECKING:
 
 
 class InstallerCommand(GroupCommand, EnvCommand):
+    _preflight_keyring = True
+
     def __init__(self) -> None:
         # Set in poetry.console.application.Application.configure_installer
         self._installer: Installer | None = None
@@ -35,5 +37,7 @@ class InstallerCommand(GroupCommand, EnvCommand):
         self._installer = installer
 
     def execute(self, io: IO) -> int:
-        PoetryKeyring.preflight_check(io, self.poetry.config)
+        if self._preflight_keyring or io.is_verbose():
+            PoetryKeyring.preflight_check(io, self.poetry.config)
+
         return super().execute(io)

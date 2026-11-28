@@ -3,6 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+import keyring
 import pytest
 
 from poetry.core.constraints.version import Version
@@ -13,6 +14,7 @@ from tests.helpers import get_package
 
 if TYPE_CHECKING:
     from cleo.testers.command_tester import CommandTester
+    from pytest_mock import MockerFixture
 
     from poetry.poetry import Poetry
     from tests.helpers import DummyRepository
@@ -87,6 +89,16 @@ def poetry_with_invalid_lockfile(
     project_factory: ProjectFactory, fixture_dir: FixtureDirGetter
 ) -> Poetry:
     return _project_factory("invalid_lock", project_factory, fixture_dir)
+
+
+def test_lock_without_credentials_does_not_open_keyring(
+    tester: CommandTester, mocker: MockerFixture
+) -> None:
+    get_keyring = mocker.spy(keyring, "get_keyring")
+
+    assert tester.execute() == 0
+
+    get_keyring.assert_not_called()
 
 
 def test_lock_does_not_update_if_not_necessary(

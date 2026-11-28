@@ -16,6 +16,10 @@ class LockCommand(InstallerCommand):
     name = "lock"
     description = "Locks the project dependencies."
 
+    # Locking has no parallel install operations. Repository requests can unlock
+    # the keyring when they need credentials.
+    _preflight_keyring = False
+
     options: ClassVar[list[Option]] = [
         option(
             "regenerate",
